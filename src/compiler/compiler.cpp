@@ -1,3 +1,4 @@
+#include "diagnostics.hpp"
 #include <compiler.hpp>
 #include <format>
 #include <metadata.hpp>
@@ -10,6 +11,7 @@ namespace fs = std::filesystem;
 auto Compiler::isFailed() -> bool { return this->hasFailed; }
 
 Compiler::Compiler(
+    Diagnostics& diagnostics,
     const std::string_view& inputPath,
     const std::string_view& outputPath
 ) {

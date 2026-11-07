@@ -22,6 +22,7 @@ configure_file(
 add_executable(VulpineC src/main.cpp
     src/compiler/compile.cpp
     src/compiler/compiler.cpp
+    src/compiler/lexer.cpp
     src/lsp/lsp.cpp
 )
 

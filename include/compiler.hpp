@@ -1,4 +1,5 @@
 #pragma once
+#include "diagnostics.hpp"
 #include <string_view>
 
 class Compiler {
@@ -9,13 +10,16 @@ class Compiler {
     const char* const binPath = "/bin/";
 
     bool hasFailed = false;
+
+    Diagnostics& diagnostics;
 public:
     Compiler(
+        Diagnostics& diagnostics,
         const std::string_view& inputPath,
         const std::string_view& outputPath
     );
 
-    Compiler() = default;
+    Compiler(Diagnostics& diagnostics) : diagnostics(diagnostics) {};
     ~Compiler() = default;
 
     auto compile()    -> int;    

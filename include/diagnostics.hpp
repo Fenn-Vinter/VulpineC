@@ -57,7 +57,7 @@ public:
         Vulpine_Errors.push_back(std::move(err));
     }
 
-    auto internal_fail(CompilerError err) -> void {
+    auto report(CompilerError err) -> void {
         Internal_Errors.push_back(std::move(err));
     }
 

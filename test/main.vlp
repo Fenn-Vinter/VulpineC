@@ -1,15 +1,19 @@
 project main {
-    version = "1.0.0";
-    entry = start();
+    entry = main;
 }
 
-import types;
-using types;
+fn func(const 'x: w32): w64 {
+    const y: w32 = 10;
 
-import sys;
+    y = y + 5;
 
-fn start(): int {
-    sys::alloc(4096);
+    return x + y * 5;
+}
 
-    return sys::stdout("Hello World!\n", 13):int;
+fn main(): () {
+    let x: w64 = 6;
+
+    func(x);
+
+    return;
 }

@@ -1,0 +1,17 @@
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Compiler.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Diagnostics.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\LanguageServer.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Lexer.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Main.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\DefineNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\DerefNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\FuncNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\Node.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\ParameterNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\ProjectNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\ReturnNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\node\TypeNode.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Page.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Parser.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\Token.java
+D:\SYS\Desktop\VulpineC\src\main\java\com\vulpine\TokenType.java

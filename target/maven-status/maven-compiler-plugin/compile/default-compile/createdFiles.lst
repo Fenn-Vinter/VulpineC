@@ -1,0 +1,8 @@
+com\vulpine\Parser$1.class
+com\vulpine\Page.class
+com\vulpine\Main.class
+com\vulpine\Lexer.class
+com\vulpine\Token.class
+com\vulpine\LanguageServer.class
+com\vulpine\Compiler.class
+com\vulpine\TokenType.class

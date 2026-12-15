@@ -1,0 +1,13 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "node",
+            "request": "launch",
+            "name": "Run Vulpine Compiler",
+            "preLaunchTask": "mvn: compile & exec",
+            "runtimeExecutable": "cmd.exe",
+            "args": ["/c", "echo Done"] 
+        }
+    ]
+}

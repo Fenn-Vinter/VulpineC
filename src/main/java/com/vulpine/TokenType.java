@@ -12,6 +12,7 @@ public enum TokenType {
     T_w128("w128"),
     T_w256("w256"),
     T_w512("w512"),
+    T_wildptr("wildptr"),
 
     T_f16("f16"),
     T_bf16("bf16"),
@@ -42,6 +43,7 @@ public enum TokenType {
 
     Export("export"),
     Import("import"),
+    As("as"),
 
     Open_Bracket("["),
     Closed_Bracket("]"),
@@ -96,6 +98,10 @@ public enum TokenType {
     BlockComment(null),
     Str(null),
     ;
+
+    boolean match(TokenType t) {
+        return (this == t);
+    }
 
     private final String value;
 

@@ -1,0 +1,6 @@
+{
+  "__start__vlp": "./__start__.vlp",
+  "std_lib": [
+    "./std/primetives.vlp"
+  ]
+}

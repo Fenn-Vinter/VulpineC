@@ -1,9 +1,9 @@
 package com.vulpine.node;
 
 public class AliasNode implements Node {
-    TypedefNode typedef;
-    String identifier;
-    Node defaultInitializerValue;
+    public TypedefNode typedef;
+    public String identifier;
+    public Node defaultInitializerValue;
 
     public AliasNode(TypedefNode typedef, String identifier) {
         this.typedef = typedef;

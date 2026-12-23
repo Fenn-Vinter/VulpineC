@@ -2,6 +2,10 @@ project main {
     entry = main;
 }
 
+type bool: signed w1  = 0;
+type char: signed w8  = 0;
+type int:  signed w32 = 0;
+
 fn func(const 'x: w32): w64 {
     const y: w32 = 10;
 
@@ -10,10 +14,13 @@ fn func(const 'x: w32): w64 {
     return x + y * 5;
 }
 
-fn main(): () {
+fn main(): int {
     let x: w64 = 6;
 
     func(x);
 
     return;
 }
+
+
+@import { AAA }: math.vlp;

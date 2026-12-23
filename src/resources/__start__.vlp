@@ -1,0 +1,13 @@
+let argc: int = nil:int;
+let argv: @@char = null;
+
+@import _;
+
+extern fn entry(): int;
+
+fn __start__(__argc: int, __argv: @@char) {
+    argc = __argc;
+    argv = __argv;
+
+    return entry();
+}

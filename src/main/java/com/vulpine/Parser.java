@@ -1,7 +1,14 @@
 package com.vulpine;
 
-import java.lang.reflect.Parameter;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.Stream;
 
 import com.vulpine.node.*;
 import jdk.jshell.Diag;
@@ -9,16 +16,16 @@ import jdk.jshell.Diag;
 public class Parser {
     public List<Page> pages;
 
-    List<Node> signatures;
     Token funcSignatureRequired;
     String currentPath;
     List<FuncNode> funcScopeDepth;
+    ProjectNode currentProject;
+    private static final String IMPORT_EXTENSION = ".vlp";
 
     int index;
 
     public Parser() {
         pages = new ArrayList<>();
-        signatures = new ArrayList<>();
         funcSignatureRequired = null;
         index = 0;
         currentPath = null;
@@ -29,25 +36,36 @@ public class Parser {
     ///                                   T O O L S                                  ///
     ////////////////////////////////////////////////////////////////////////////////////
 
+    private Page activePage() {
+        return this.pages.getFirst();
+    }
+
+    private List<Node> currentSignatures() {
+        return activePage().signatures;
+    }
+
+
     boolean isAtEnd() {
-        return this.pages.isEmpty()
-                || this.pages.getFirst().tokens == null
-                || index >= this.pages.getFirst().tokens.size();
+        Page page = activePage();
+        return page == null
+                || page.tokens == null
+                || index >= page.tokens.size();
     }
 
     Token current() {
-        return this.pages.getFirst().tokens.get(index);
+        return activePage().tokens.get(index);
     }
 
     Token peek() {
-        return this.pages.getFirst().tokens.get(index + 1);
+        return activePage().tokens.get(index + 1);
     }
 
     Token previous() {
-        if (this.pages.isEmpty() || this.pages.getFirst().tokens == null || index <= 0) {
+        Page page = activePage();
+        if (page == null || page.tokens == null || index <= 0) {
             return null;
         }
-        return this.pages.getFirst().tokens.get(index - 1);
+        return page.tokens.get(index - 1);
     }
 
     Token advance() {
@@ -66,12 +84,11 @@ public class Parser {
         return false;
     }
 
-    boolean expectSemicolon() {
-        if (match(TokenType.Semicolon)) return true;
+    private void expectSemicolon() {
+        if (match(TokenType.Semicolon)) return;
 
         Token offending = isAtEnd() ? previous() : current();
         Diagnostics.error(currentPath, "Expected ';'", offending);
-        return false;
     }
 
     private int OperatorPrecedence(TokenType op) {
@@ -92,8 +109,6 @@ public class Parser {
         };
     }
 
-
-
     ////////////////////////////////////////////////////////////////////////////////////
     ///                                 H A N D L E S                                ///
     ////////////////////////////////////////////////////////////////////////////////////
@@ -102,7 +117,11 @@ public class Parser {
         if (current().type == TokenType.Decl_project) advance();
 
         Token idToken = advance();
-        if (idToken.type != TokenType.Identifier) Diagnostics.error(currentPath, "", idToken);
+        if (idToken.type != TokenType.Identifier) {
+            Diagnostics.error(currentPath, "", idToken);
+        } else if (lookupSignature(idToken.lexeme) != null) {
+            Diagnostics.error(currentPath, "Naming collision", idToken);
+        }
 
         ProjectNode projNode = new ProjectNode(idToken.lexeme);
         if (match(TokenType.Open_Brace)) {
@@ -138,6 +157,231 @@ public class Parser {
         return null;
     }
 
+    private Path applyPath(Path main, Path input) {
+        Path base = main.normalize();
+
+        if (!input.isAbsolute()) {
+            return base.resolve(input).normalize();
+        }
+
+        Path strippedInput = input.getRoot().relativize(input).normalize();
+        Path baseWithoutRoot = base.isAbsolute()
+                ? base.getRoot().relativize(base)
+                : base;
+
+        if (baseWithoutRoot.startsWith(strippedInput)) {
+            Path remainder = strippedInput.relativize(baseWithoutRoot);
+            return base.getRoot() != null ? base.getRoot().resolve(remainder) : remainder;
+        }
+
+        Path result = base;
+        for (int i = 0; i < strippedInput.getNameCount(); i++) {
+            Path parent = result.getParent();
+            if (parent == null) break;
+            result = parent;
+        }
+        return result;
+    }
+
+    private Path resolveBaseDir(String currentPath) {
+        if (currentPath == null || currentPath.isBlank()) {
+            return Path.of("").toAbsolutePath().normalize();
+        }
+        Path currentFile = Path.of(currentPath).normalize();
+        if (Files.isRegularFile(currentFile)) {
+            return currentFile.getParent() != null ? currentFile.getParent() : Path.of(".");
+        }
+        return currentFile.getParent() != null ? currentFile.getParent() : currentFile;
+    }
+
+    private Path tryApplyPath(Path baseDir, String target) {
+        if (baseDir == null) return null;
+        try {
+            return applyPath(baseDir, Path.of(target));
+        } catch (InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private Path findExistingInclude(Path resolved, Path projectRoot) {
+        Path normalized = resolved.normalize();
+        if (Files.isRegularFile(normalized)) {
+            return normalized;
+        }
+        if (projectRoot != null) {
+            Path rootCandidate = projectRoot.normalize().resolve(normalized.getFileName() != null ? normalized.getFileName() : normalized).normalize();
+            if (Files.isRegularFile(rootCandidate)) {
+                return rootCandidate;
+            }
+        }
+        return null;
+    }
+
+    private Path resolveImportFile(Path resolved, Path projectRoot) {
+        if (resolved == null) {
+            return null;
+        }
+
+        Path normalized = resolved.normalize();
+
+        if (Files.isRegularFile(normalized)) {
+            return normalized;
+        }
+
+        Path withExt = findWithExtensions(normalized);
+        if (withExt != null) {
+            return withExt;
+        }
+
+        Path byFirstName = findByFirstName(normalized);
+        if (byFirstName != null) {
+            return byFirstName;
+        }
+
+        if (projectRoot != null) {
+            Path rootCandidate = projectRoot.normalize().resolve(
+                    normalized.getFileName() != null ? normalized.getFileName() : normalized
+            ).normalize();
+
+            if (Files.isRegularFile(rootCandidate)) {
+                return rootCandidate;
+            }
+            withExt = findWithExtensions(rootCandidate);
+            if (withExt != null) {
+                return withExt;
+            }
+            byFirstName = findByFirstName(rootCandidate);
+            if (byFirstName != null) {
+                return byFirstName;
+            }
+        }
+
+        return null;
+    }
+
+    private Path findWithExtensions(Path candidate) {
+        String fileName = candidate.getFileName() != null ? candidate.getFileName().toString() : "";
+        if (fileName.isEmpty() || fileName.contains(".")) {
+            return null;
+        }
+        Path withExt = candidate.resolveSibling(fileName + IMPORT_EXTENSION).normalize();
+        return Files.isRegularFile(withExt) ? withExt : null;
+    }
+
+    private boolean hasAllowedExtension(Path path) {
+        Path fileName = path.getFileName();
+        return fileName != null && fileName.toString().toLowerCase(Locale.ROOT).endsWith(IMPORT_EXTENSION);
+    }
+
+    private Path findByFirstName(Path candidate) {
+        Path parent = candidate.getParent();
+        Path fileNamePath = candidate.getFileName();
+        if (parent == null || fileNamePath == null || !Files.isDirectory(parent)) {
+            return null;
+        }
+
+        String targetFirstName = firstDotSegment(fileNamePath.toString()).toLowerCase(Locale.ROOT);
+        if (targetFirstName.isEmpty()) {
+            return null;
+        }
+
+        try (Stream<Path> entries = Files.list(parent)) {
+            Optional<Path> match = entries
+                    .filter(Files::isRegularFile)
+                    .filter(this::hasAllowedExtension)
+                    .filter(p -> firstDotSegment(p.getFileName().toString())
+                            .toLowerCase(Locale.ROOT)
+                            .equals(targetFirstName)).min(Comparator.comparing(p -> p.getFileName().toString()));
+            return match.orElse(null);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private String firstDotSegment(String fileName) {
+        int dot = fileName.indexOf('.');
+        return dot >= 0 ? fileName.substring(0, dot) : fileName;
+    }
+
+    Page importHandle() {
+        List<Token> tokens = activePage().tokens;
+        if (isAtEnd() || current().type != TokenType.PtrSymbol) {
+            return null;
+        }
+        if (index + 1 >= tokens.size() || peek().type != TokenType.Import) {
+            return null;
+        }
+
+        Token anchor = current();
+        int startLine = anchor.line_start;
+        int startCol = anchor.column_start;
+        advance(); // @
+        advance(); // import
+
+        List<Token> filter = new ArrayList<>();
+        if (!isAtEnd() && current().type == TokenType.Open_Brace) {
+            advance(); // '{'
+            while (!isAtEnd() && current().type != TokenType.Closed_Brace) {
+                filter.add(advance());
+                if (!match(TokenType.Comma)) {
+                    break;
+                }
+            }
+            if (!match(TokenType.Closed_Brace)) {
+                Diagnostics.error(currentPath, "Expected '}' after import list", current());
+            }
+        }
+
+        StringBuilder pathBuilder = new StringBuilder();
+        int endLine = previous() != null ? previous().line_end : startLine;
+        int endCol = previous() != null ? previous().column_end : startCol;
+
+        while (!isAtEnd()
+                && current().type != TokenType.Colon
+                && current().type != TokenType.Semicolon) {
+            Token seg = advance();
+            pathBuilder.append(seg.lexeme);
+            endLine = seg.line_end;
+            endCol = seg.column_end;
+            if (match(TokenType.Dot)) {
+                pathBuilder.append('/');
+                endLine = previous().line_end;
+                endCol = previous().column_end;
+            }
+        }
+
+        String namespaceAlias = "";
+        if (match(TokenType.Colon)) {
+            if (!isAtEnd() && current().type == TokenType.Identifier) {
+                namespaceAlias = advance().lexeme;
+            } else {
+                Diagnostics.error(currentPath, "Expected alias identifier after ':'", current());
+            }
+        }
+
+        if (!match(TokenType.Semicolon)) {
+            Diagnostics.error(currentPath, "Semicolon expected", isAtEnd() ? previous() : current());
+        }
+
+        Path baseDir = resolveBaseDir(currentPath);
+        Path projectRoot = currentProject != null ? resolveBaseDir(currentProject.path) : null; // if available
+        Path candidate = tryApplyPath(baseDir, pathBuilder.toString());
+        Path resolvedFile = resolveImportFile(candidate, projectRoot);
+        if (resolvedFile == null) {
+            Diagnostics.error(
+                    currentPath,
+                    "Could not resolve import '" + pathBuilder + "'",
+                    startLine, startCol, endLine, endCol
+            );
+            return null;
+        }
+
+        Page imported = new Page();
+        imported.path = resolvedFile.toString();
+        return imported;
+    }
+
+
     TypeNode handleType() {
         TypeNode typeNode = new TypeNode();
 
@@ -167,6 +411,8 @@ public class Parser {
             case T_bf16:
             case T_f32:
             case T_f64:
+            case T_f80:
+            case T_wildptr:
             case Type:
                 typeNode.type = current().type;
                 advance();
@@ -195,7 +441,7 @@ public class Parser {
     }
 
     TypedefNode typedefHandle() {
-        return typedefHandle(new TypedefNode(), signatures);
+        return typedefHandle(new TypedefNode(), currentSignatures());
     }
 
     TypedefNode typedefHandle(TypedefNode typedefNode, List<Node> signatures) {
@@ -224,6 +470,11 @@ public class Parser {
         if (!isAtEnd() && current().type == TokenType.Identifier && signatures != null) {
             String name = current().lexeme;
             for (Node signature : signatures) {
+                if (signature instanceof AliasNode aliasNode && name.equals(aliasNode.identifier)) {
+                    advance();
+                    copyTypedefInto(aliasNode.typedef, typedefNode);
+                    return typedefNode;
+                }
                 if (signature instanceof FuncNode funcNode && name.equals(funcNode.identifier)) {
                     advance();
                     copyTypedefInto(funcNode.type, typedefNode);
@@ -322,7 +573,7 @@ public class Parser {
     }
 
     VariableNode variableHandle() {
-        return variableHandle(signatures);
+        return variableHandle(currentSignatures());
     }
 
     VariableNode variableHandle(List<Node> signatures) {
@@ -377,13 +628,18 @@ public class Parser {
             Diagnostics.error(currentPath, "Expected a semicolon after the variable declaration", current());
         }
 
-        target.type.isConst = isConst;
-        target.type.isConstexpr = isConstexpr;
-        signatures.add(target);
+        if (target.type != null) {
+            target.type.isConst = isConst;
+            target.type.isConstexpr = isConstexpr;
+        }
+        if (signatures != null) {
+            signatures.add(target);
+        }
         return target;
     }
 
     FuncNode funcHandle() {
+        List<Node> pageSignatures = currentSignatures();
         if (current().type == TokenType.Decl_function) advance();
 
         List<ParameterNode> templateParams = new ArrayList<>();
@@ -418,11 +674,15 @@ public class Parser {
                     case Identifier -> {
                         String targetName = current().lexeme;
                         TypedefNode resolved = null;
-                        for (Node signature : signatures) {
-                            if (signature instanceof FuncNode funcNode && targetName.equals(funcNode.identifier)) {
-                                resolved = funcNode.type;
-                            } else if (signature instanceof VariableNode varNode && targetName.equals(varNode.identifier)) {
-                                resolved = varNode.type;
+                        if (pageSignatures != null) {
+                            for (Node signature : pageSignatures) {
+                                if (signature instanceof AliasNode aliasNode && targetName.equals(aliasNode.identifier)) {
+                                    resolved = aliasNode.typedef;
+                                } else if (signature instanceof FuncNode funcNode && targetName.equals(funcNode.identifier)) {
+                                    resolved = funcNode.type;
+                                } else if (signature instanceof VariableNode varNode && targetName.equals(varNode.identifier)) {
+                                    resolved = varNode.type;
+                                }
                             }
                         }
                         if (resolved == null) {
@@ -544,11 +804,17 @@ public class Parser {
         boolean hasReturn = false;
 
         if (match(TokenType.Open_Brace)) {
+            funcScopeDepth.add(funcNode);
             while (!isAtEnd() && current().type != TokenType.Closed_Brace) {
                 switch (current().type) {
                     case Decl_let, Decl_const, Decl_constexpr:
                         VariableNode variableNode = variableHandle(funcNode.signatures);
                         funcNode.body.add(variableNode);
+                        break;
+
+                    case Type:
+                        AliasNode aliasNode = new AliasNode();
+                        funcNode.signatures.add(aliasNode);
                         break;
 
                     case TokenType.Return:
@@ -558,8 +824,9 @@ public class Parser {
                         break;
 
                     case TokenType.Identifier:
-                        if (peek().type == TokenType.Open_Paren) {
+                        if (peek().type == TokenType.Open_Paren || peek().type == TokenType.LessThan) {
                             funcNode.body.add(callHandle());
+                            expectSemicolon();
                             break;
                         }
                         funcNode.body.add(assignmentHandle());
@@ -585,6 +852,7 @@ public class Parser {
                         break;
                 }
             }
+            funcScopeDepth.removeLast();
             if (!match(TokenType.Closed_Brace)) {
                 Diagnostics.error(currentPath, "Expected a closing brace '}'", current());
             }
@@ -594,16 +862,19 @@ public class Parser {
             Diagnostics.error(currentPath, "Expected a body {} or semicolon ';' after declaration", current());
         }
 
-        for (Node signature : signatures) {
-            if (signature instanceof FuncNode existing) {
-                if (existing.identifier.equals(funcNode.identifier)
-                        && !existing.type.equals(funcNode.type)) {
-                    Diagnostics.error(
-                            currentPath,
-                            "Return type mismatch for function '" + funcNode.identifier
-                                    + "': expected '" + existing.type + "', found '" + funcNode.type + "'",
-                            current()
-                    );
+        if (pageSignatures != null) {
+            for (Node signature : pageSignatures) {
+                if (signature instanceof FuncNode existing) {
+                    if (existing.identifier.equals(funcNode.identifier)
+                            && existing.type != null
+                            && !existing.type.equals(funcNode.type)) {
+                        Diagnostics.error(
+                                currentPath,
+                                "Return type mismatch for function '" + funcNode.identifier
+                                        + "': expected '" + existing.type + "', found '" + funcNode.type + "'",
+                                current()
+                        );
+                    }
                 }
             }
         }
@@ -617,12 +888,14 @@ public class Parser {
             Diagnostics.error(currentPath, "Function is not void aka (), return value required", idToken);
         }
 
-        signatures.add(funcNode);
-        funcScopeDepth.add(funcNode);
+        if (pageSignatures != null) {
+            pageSignatures.add(funcNode);
+        }
         return funcNode;
     }
 
     private Node resolveExpr(Node expr) {
+        List<Node> pageSignatures = currentSignatures();
         switch (expr) {
             case null -> {
                 return null;
@@ -631,21 +904,25 @@ public class Parser {
                 return litNode;
             }
             case CallNode callNode -> {
-                for (Node signature : signatures) {
-                    if (signature instanceof FuncNode funcNode && funcNode.identifier.equals(callNode.identifier)) {
-                        return funcNode;
+                if (pageSignatures != null) {
+                    for (Node signature : pageSignatures) {
+                        if (signature instanceof FuncNode funcNode && funcNode.identifier.equals(callNode.identifier)) {
+                            return funcNode;
+                        }
                     }
                 }
                 return null;
             }
             case VariableNode varExpr -> {
                 String name = varExpr.identifier;
-                for (Node signature : signatures) {
-                    if (signature instanceof VariableNode varNode && name.equals(varNode.identifier)) {
-                        return varNode;
-                    }
-                    if (signature instanceof FuncNode funcNode && name.equals(funcNode.identifier)) {
-                        return funcNode;
+                if (pageSignatures != null) {
+                    for (Node signature : pageSignatures) {
+                        if (signature instanceof VariableNode varNode && name.equals(varNode.identifier)) {
+                            return varNode;
+                        }
+                        if (signature instanceof FuncNode funcNode && name.equals(funcNode.identifier)) {
+                            return funcNode;
+                        }
                     }
                 }
                 return null;
@@ -659,6 +936,8 @@ public class Parser {
     private TypedefNode getType(Node node) {
         if (node instanceof VariableNode varNode) {
             return varNode.type;
+        } else if (node instanceof AliasNode aliasNode) {
+            return aliasNode.typedef;
         } else if (node instanceof LiteralNode literalNode) {
             return literalNode.getTypedef();
         } else if (node instanceof CallNode callNode) {
@@ -687,8 +966,12 @@ public class Parser {
             }
         }
 
-        if (signatures != null) {
-            for (Node signature : signatures) {
+        List<Node> pageSignatures = currentSignatures();
+        if (pageSignatures != null) {
+            for (Node signature : pageSignatures) {
+                if (signature instanceof AliasNode aliasNode && identifier.equals(aliasNode.identifier)) {
+                    return aliasNode;
+                }
                 if (signature instanceof VariableNode varNode && identifier.equals(varNode.identifier)) {
                     return varNode;
                 }
@@ -702,6 +985,7 @@ public class Parser {
     }
 
     private TypedefNode resolveExprType(Node expr) {
+        List<Node> pageSignatures = currentSignatures();
         switch (expr) {
             case null -> {
                 return null;
@@ -710,21 +994,25 @@ public class Parser {
                 return litNode.getTypedef();
             }
             case CallNode callNode -> {
-                for (Node signature : signatures) {
-                    if (signature instanceof FuncNode funcNode && funcNode.identifier.equals(callNode.identifier)) {
-                        return funcNode.type;
+                if (pageSignatures != null) {
+                    for (Node signature : pageSignatures) {
+                        if (signature instanceof FuncNode funcNode && funcNode.identifier.equals(callNode.identifier)) {
+                            return funcNode.type;
+                        }
                     }
                 }
                 return null;
             }
             case VariableNode varExpr -> {
                 String name = varExpr.identifier;
-                for (Node signature : signatures) {
-                    if (signature instanceof VariableNode varNode && name.equals(varNode.identifier)) {
-                        return varNode.type;
-                    }
-                    if (signature instanceof FuncNode funcNode && name.equals(funcNode.identifier)) {
-                        return funcNode.type;
+                if (pageSignatures != null) {
+                    for (Node signature : pageSignatures) {
+                        if (signature instanceof VariableNode varNode && name.equals(varNode.identifier)) {
+                            return varNode.type;
+                        }
+                        if (signature instanceof FuncNode funcNode && name.equals(funcNode.identifier)) {
+                            return funcNode.type;
+                        }
                     }
                 }
                 return null;
@@ -748,7 +1036,7 @@ public class Parser {
             Diagnostics.error(currentPath, "Semicolon expected", idToken);
         }
 
-        return  assignmentHandle;
+        return assignmentHandle;
     }
 
     public ReturnNode returnHandle(FuncNode funcNodeRef) {
@@ -796,8 +1084,9 @@ public class Parser {
             }
         }
 
-        if (signatures != null) {
-            for (Node sig : signatures) {
+        List<Node> pageSignatures = currentSignatures();
+        if (pageSignatures != null) {
+            for (Node sig : pageSignatures) {
                 if (sig instanceof FuncNode fn && identifier.equals(fn.identifier) && !matches.contains(fn)) {
                     matches.add(fn);
                 }
@@ -857,6 +1146,7 @@ public class Parser {
         int namedCount = 0;
         int positionalCount = 0;
         boolean hasTemplateBlock = false;
+        List<Token> tokens = activePage().tokens;
 
         if (match(TokenType.LessThan)) {
             hasTemplateBlock = true;
@@ -874,17 +1164,17 @@ public class Parser {
                     argName = nameTok.lexeme;
                     isNamed = true;
                 } else if (current().type == TokenType.Identifier
-                        && index + 1 < this.pages.getFirst().tokens.size()
+                        && index + 1 < tokens.size()
                         && (peek().type == TokenType.Assign
                         || (peek().type == TokenType.Colon
-                        && index + 2 < this.pages.getFirst().tokens.size()
-                        && this.pages.getFirst().tokens.get(index + 2).type == TokenType.Assign))) {
+                        && index + 2 < tokens.size()
+                        && tokens.get(index + 2).type == TokenType.Assign))) {
                     argName = advance().lexeme;
                     isNamed = true;
                 }
 
                 boolean hasColonAssign = current().type == TokenType.Colon
-                        && index + 1 < this.pages.getFirst().tokens.size()
+                        && index + 1 < tokens.size()
                         && peek().type == TokenType.Assign;
 
                 if (hasColonAssign) {
@@ -1031,7 +1321,7 @@ public class Parser {
                 }
 
                 boolean hasColonAssign = current().type == TokenType.Colon
-                        && index + 1 < this.pages.getFirst().tokens.size()
+                        && index + 1 < tokens.size()
                         && peek().type == TokenType.Assign;
 
                 if (hasColonAssign) {
@@ -1152,25 +1442,62 @@ public class Parser {
         return callNode;
     }
 
+    private AliasNode AliasHandle() {
+        match(TokenType.Type);
+
+        Token idToken = advance();
+        if (idToken.type != TokenType.Identifier) {
+            Diagnostics.error(currentPath, "Expected identifier", idToken);
+        } else if (lookupSignature(idToken.lexeme) != null) {
+            Diagnostics.error(currentPath, "Naming collision", idToken);
+        }
+
+        AliasNode aliasNode = new AliasNode();
+        aliasNode.identifier = idToken.lexeme;
+
+        if (!match(TokenType.Colon)) {
+            Diagnostics.error(currentPath, "Expected colon", idToken);
+        }
+
+        aliasNode.typedef = typedefHandle();
+
+        if (match(TokenType.Assign)) {
+            aliasNode.defaultInitializerValue = ExpressionHandle();
+        }
+
+        if (!match(TokenType.Semicolon)) {
+            Diagnostics.error(currentPath, "Expected semicolon ';'", idToken);
+        }
+
+        return aliasNode;
+    }
+
     public List<Page> process(Page page) {
         this.pages.add(page);
-        currentPath = this.pages.getFirst().path;
+        this.index = 0;
+        Page targetPage = activePage();
+        currentPath = targetPage.path;
 
-        while (index < page.tokens.size()) {
+        while (index < targetPage.tokens.size()) {
             switch (current().type) {
                 case TokenType.Decl_project:
                     ProjectNode projNode = projectHandle();
-                    this.pages.getFirst().nodes.add(projNode);
+                    targetPage.nodes.add(projNode);
                     break;
 
                 case TokenType.Decl_function:
                     FuncNode funcNode = funcHandle();
-                    this.pages.getFirst().nodes.add(funcNode);
+                    targetPage.nodes.add(funcNode);
                     break;
 
                 case TokenType.Decl_let, Decl_const, Decl_constexpr:
                     VariableNode variableNode = variableHandle();
-                    this.pages.getFirst().nodes.add(variableNode);
+                    targetPage.nodes.add(variableNode);
+                    break;
+
+                case TokenType.Type:
+                    AliasNode aliasNode = AliasHandle();
+                    this.activePage().signatures.add(aliasNode);
                     break;
 
                 case TokenType.Closed_Brace, TokenType.Closed_Paren, TokenType.Closed_Bracket, TokenType.GreaterThan:
@@ -1194,9 +1521,9 @@ public class Parser {
             }
         }
 
-        if (funcSignatureRequired != null) {
+        if (funcSignatureRequired != null && targetPage.signatures != null) {
             boolean found = false;
-            for (Node signature : signatures) {
+            for (Node signature : targetPage.signatures) {
                 if (signature instanceof FuncNode funcNode) {
                     if (Objects.equals(funcSignatureRequired.lexeme, funcNode.identifier)) {
                         found = true;

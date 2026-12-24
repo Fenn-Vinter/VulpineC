@@ -140,6 +140,29 @@ public class Parser {
                         }
                         expectSemicolon();
                         break;
+                    case "includes": {
+                        if (match(TokenType.Assign)) {
+                            if (match(TokenType.Open_Bracket)) {
+                                while (isAtEnd() || current().type != TokenType.Closed_Bracket) {
+                                    Token strTok = advance();
+                                    if (!strTok.type.match(TokenType.Str)) {
+                                        Diagnostics.error(currentPath, "String expected \"...\", got " + current().lexeme, current());
+                                    }
+                                    projNode.includes.add(strTok.lexeme);
+                                    if (!match(TokenType.Comma)) {
+                                        break;
+                                    }
+                                }
+                                if (!match(TokenType.Closed_Bracket)) {
+                                    Diagnostics.error(currentPath, "Expected a closing bracket ] after " + current().lexeme, current());
+                                }
+                            } else {
+                                Diagnostics.error(currentPath, "Expected [ .,. ] after " + current().lexeme, current());
+                            }
+                        } else {
+                            Diagnostics.error(currentPath, "Expected = after" + current().lexeme, current());
+                        }
+                    }
                     default:
                         if (match(TokenType.Assign)) {
                             String value = advance().lexeme;
@@ -364,7 +387,7 @@ public class Parser {
         }
 
         Path baseDir = resolveBaseDir(currentPath);
-        Path projectRoot = currentProject != null ? resolveBaseDir(currentProject.path) : null; // if available
+        Path projectRoot = currentProject != null ? baseDir : null;
         Path candidate = tryApplyPath(baseDir, pathBuilder.toString());
         Path resolvedFile = resolveImportFile(candidate, projectRoot);
         if (resolvedFile == null) {
